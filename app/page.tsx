@@ -1,65 +1,85 @@
-import Image from "next/image";
+import { supabase } from '@/lib/supabase';
+import ClientDashboard from './ClientDashboard';
 
-export default function Home() {
+export const revalidate = 0; // Forces dynamic rendering on every request
+
+export default async function Page({ 
+  searchParams 
+}: { 
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }> 
+}) {
+  // 1. Unwrap the searchParams safely
+  const params = await searchParams;
+  const token = typeof params.u === 'string' ? params.u : '';
+
+  // 2. Fetch Core Data with bulletproof fallbacks (|| [])
+  const { data: playersData } = await supabase.from('players').select('*');
+  const { data: matchesData } = await supabase.from('matches').select('*').order('kickoff_time', { ascending: true });
+  const { data: betsData } = await supabase.from('bets').select('*');
+
+  const players = playersData || [];
+  const matches = matchesData || [];
+  const bets = betsData || [];
+
+  // 3. Identify Current User or Guest
+  const currentUser = players.find(p => p.token === token) || { id: 0, name: 'Guest' };
+  const isGuest = currentUser.name === 'Guest';
+
+  // 4. Process Logic: Calculate Earnings & Payouts
+  const processedPlayers = players.map(p => ({ ...p, earnings: 0, wins: 0, totalPlayed: 0 }));
+  const completedMatches = matches.filter(m => m.winner);
+
+  // Sort chronologically for accurate calculations based on completed sequences
+  completedMatches.sort((a, b) => new Date(a.kickoff_time).getTime() - new Date(b.kickoff_time).getTime());
+
+  completedMatches.forEach(match => {
+    const matchBets = bets.filter(b => b.match_id === match.id);
+    const totalPlayersThisMatch = players.length; // Everyone is counted to allow forfeits
+    const pot = totalPlayersThisMatch * 100;
+
+    const winners = matchBets.filter(b => b.selected_team === match.winner);
+    const winnerCount = winners.length;
+
+    // Calculate payouts exactly like the previous tournament
+    const payoutPerWinner = (winnerCount > 0 && winnerCount < totalPlayersThisMatch) 
+      ? Math.floor((pot / winnerCount) - 100) 
+      : 0;
+
+    processedPlayers.forEach(player => {
+      const playerBet = matchBets.find(b => b.player_id === player.id);
+      player.totalPlayed += 1;
+      
+      if (playerBet?.selected_team === match.winner) {
+        player.earnings += payoutPerWinner;
+        player.wins += 1;
+      } else {
+        // Forfeit or wrong choice loses 100
+        player.earnings -= 100;
+      }
+    });
+  });
+
+  // Calculate Accuracy & Sort Leaderboard
+  const leaderboard = processedPlayers.map(p => ({
+    ...p,
+    accuracy: p.totalPlayed > 0 ? Math.round((p.wins / p.totalPlayed) * 100) : 0
+  })).sort((a, b) => b.earnings - a.earnings);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main className="min-h-screen bg-[#F2F2F7] text-[#1C1C1E] flex flex-col items-center antialiased">
+      <div className="w-full bg-white/75 backdrop-blur-xl py-4 text-center font-bold text-lg sticky top-0 z-50 border-b border-black/10">
+        MFAN 2026: World Cup Edition
+      </div>
+      
+      <div className="w-full max-w-md p-5 space-y-5">
+        <ClientDashboard 
+          currentUser={currentUser} 
+          isGuest={isGuest} 
+          matches={matches} 
+          bets={bets} 
+          leaderboard={leaderboard} 
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }
